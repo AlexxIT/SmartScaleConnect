@@ -38,6 +38,18 @@ func (c *Client) Login(username, password string) error {
 		return err
 	}
 
+	if res2.Location == "" {
+		if res2.NotificationURL != "" {
+			// Xiaomi asks for identity verification (code sent by email)
+			token, err := c.verifyIdentity(res2.NotificationURL)
+			if err != nil {
+				return err
+			}
+			return c.LoginWithToken(token)
+		}
+		return res2.error()
+	}
+
 	return c.serviceLogin3(res2.Location)
 }
 
@@ -91,9 +103,28 @@ type loginResponse2 struct {
 	//Psecurity      string      `json:"psecurity"`
 	//CaptchaUrl     interface{} `json:"captchaUrl"`
 	Location string `json:"location"`
+
+	Code            int    `json:"code"`
+	Description     string `json:"description"`
+	Desc            string `json:"desc"`
+	CaptchaURL      any    `json:"captchaUrl"`
+	NotificationURL string `json:"notificationUrl"`
 	//Pwd            int         `json:"pwd"`
 	//Child          int         `json:"child"`
-	//Desc           string      `json:"desc"`
+}
+
+func (r *loginResponse2) error() error {
+	if r.CaptchaURL != nil {
+		return errors.New("xiaomi: login needs a captcha, please log in once in the Xiaomi app or website from this network and try again")
+	}
+	msg := r.Description
+	if msg == "" {
+		msg = r.Desc
+	}
+	if msg == "" {
+		msg = "unknown error"
+	}
+	return fmt.Errorf("xiaomi: login failed (code %d): %s", r.Code, msg)
 }
 
 func (c *Client) serviceLogin2(res1 *loginResponse1, username, password string) (*loginResponse2, error) {
@@ -333,6 +364,10 @@ func (c *Client) LoginWithToken(token string) error {
 	var res2 loginResponse2
 	if err = json.Unmarshal(body, &res2); err != nil {
 		return err
+	}
+
+	if res2.Location == "" {
+		return res2.error()
 	}
 
 	c.passToken = res2.PassToken
